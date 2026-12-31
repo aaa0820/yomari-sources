@@ -253,7 +253,7 @@ const gallery = (n) => `<html><body><script>var imglist = [${
 async function runMock() {
   const src = loadSource();
   check("元信息（key 沿用官方 wnacg）",
-    src.key === "wnacg" && src.name === "绅士漫画" && src.version === "1.0.0"
+    src.key === "wnacg" && src.name === "绅士漫画" && src.version === "1.0.1"
     && src.isAdult === true, `key=${src.key} version=${src.version}`);
 
   const mirrorDef = src.settings.mirror;
@@ -374,6 +374,15 @@ async function runMock() {
   check("404 给中文需登录说明",
     err.includes("需要登录") && requestLog.length <= 2, err);
 
+  // 已下架：200 系统提示「漫畫不存在」直接报错不空转镜像
+  requestLog.length = 0;
+  mockHandler = () => ({ body: "<html><title>系統提示 - 紳士漫畫</title>"
+    + "<body>您要訪問的漫畫不存在！</body></html>" });
+  err = "";
+  try { await src2.comic.loadInfo("415597"); } catch (e) { err = String(e); }
+  check("已下架中文报错不空转镜像",
+    err.includes("内容不存在") && requestLog.length <= 2, err);
+
   // 全部镜像失败：中文报错带尝试数
   mockHandler = () => ({ status: 500, body: "" });
   err = "";
@@ -431,23 +440,22 @@ async function runReal() {
   check("阅读页图片列表", ep.images.length > 0,
     `${ep.images.length} 张 首图 ${ep.images[0]}`);
 
-  // 合集样本（7 话）：章节列表与章节阅读
-  const series = await src.comic.loadInfo("415597");
+  // 合集样本（2026-12-31 换现存样本，旧 415597 已下架
+  // 回「漫畫不存在」）：章节列表与章节阅读
+  const series = await src.comic.loadInfo("421261");
   const seriesEpId = series.chapters ? [...series.chapters.keys()][0] : null;
-  const seriesEp = seriesEpId ? await src.comic.loadEp("415597", seriesEpId) : { images: [] };
+  const seriesEp = seriesEpId ? await src.comic.loadEp("421261", seriesEpId) : { images: [] };
   check("合集详情与章节阅读",
     series.chapters?.size >= 2 && seriesEp.images.length > 0,
     `${series.chapters?.size} 话 首章 ${seriesEp.images.length} 张`);
 
   for (const [label, url] of [["首图", ep.images[0]], ["封面", detail.cover]]) {
     const cfg = await src.comic.onImageLoad(url);
-    const res = await fetch(url, {
-      headers: { ...cfg.headers, Range: "bytes=0-1023" },
-    });
-    check(`${label}可加载（带防盗链头）`,
-      res.status === 200 || res.status === 206,
-      `HTTP ${res.status} ${res.headers.get("content-type")}`);
-    await res.arrayBuffer();
+    const res = await fetch(url, { headers: cfg.headers });
+    const bytes = (await res.arrayBuffer()).byteLength;
+    check(`${label}整图可加载（带防盗链头）`,
+      res.status === 200 && bytes > 10240,
+      `HTTP ${res.status} ${res.headers.get("content-type")} ${bytes}B`);
   }
 
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");

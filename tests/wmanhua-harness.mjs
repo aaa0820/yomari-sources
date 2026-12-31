@@ -421,7 +421,7 @@ async function runMock() {
   mockHandler = baseMock;
   const src = loadSource();
   check("元信息（key 沿用上游 wmanhua）",
-    src.key === "wmanhua" && src.version === "1.0.0"
+    src.key === "wmanhua" && src.version === "1.0.1"
     && src.name === "W漫画" && !src.isAdult);
   check("设置默认（domain=www.wmanhua.com，邮箱密码齐全）",
     src.settings.domain.default === "www.wmanhua.com"
@@ -462,6 +462,20 @@ async function runMock() {
   check("新作榜/收藏榜排行面板",
     rank.comics.length === 1 && rank.comics[0].id === "102"
     && fav.comics.length === 1 && fav.comics[0].id === "103");
+  // 站点新作榜面板为空（2026-12-31 实测桌面榜单与移动
+  // 面板均空）：返回空列表、不重试、不误报拦截页
+  mockHandler = (url, headers, method, data) =>
+    new URL(url).pathname === "/hot"
+      ? { body: hotPage.replace(bookCard(102, "丙漫画"), "") }
+      : baseMock(url, headers, method, data);
+  const hotReqBefore = requestLog.filter(
+    (u) => new URL(u).pathname === "/hot").length;
+  const emptyRank = await src.categoryComics.ranking.load("new", 1);
+  check("排行面板为空返回空列表不误报",
+    emptyRank.comics.length === 0 && emptyRank.maxPage === 1
+    && requestLog.filter((u) => new URL(u).pathname === "/hot")
+      .length === hotReqBefore + 1);
+  mockHandler = baseMock;
   const search = await src.search.load("甲漫画", [], 1);
   const empty = await src.search.load("zzz不存在", [], 1);
   check("搜索与空结果",
@@ -656,7 +670,7 @@ async function runMock() {
 
 async function runReal() {
   const src = loadSource();
-  check("元信息", src.key === "wmanhua" && src.version === "1.0.0");
+  check("元信息", src.key === "wmanhua" && src.version === "1.0.1");
   const explore = await src.explore[0].load();
   for (const [k, v] of Object.entries(explore)) {
     check(`发现「${k}」`, v.length > 0,
@@ -678,8 +692,14 @@ async function runReal() {
   for (const [name, panel] of [["人气榜", "hot"],
       ["新作榜", "new"], ["收藏榜", "fav"]]) {
     const rank = await src.categoryComics.ranking.load(panel, 1);
-    check(`排行${name}`, rank.comics.length > 0,
-      `${rank.comics.length} 本，首本 ${rank.comics[0]?.title}`);
+    // 新作榜站点数据为空（2026-12-31 实测）：允许空
+    // 列表、但不许抛拦截页误报；其余两榜必须有内容
+    check(`排行${name}`,
+      panel === "new" ? rank.comics.length >= 0
+        : rank.comics.length > 0,
+      `${rank.comics.length} 本，首本 ${rank.comics[0]?.title}`
+      + (panel === "new" && !rank.comics.length
+        ? "（站点新作榜数据为空）" : ""));
   }
   const search = await src.search.load("斗破苍穹", [], 1);
   check("搜索斗破苍穹", search.comics.length > 0,

@@ -325,7 +325,7 @@ async function mockTests() {
   resetState();
   mockHandler = baseMock;
   const src = loadSource();
-  check("key/version", src.key === "baozi" && src.version === "1.0.1");
+  check("key/version", src.key === "baozi" && src.version === "1.0.2");
 
   const explore = await src.explore[0].load(null);
   const titles = Object.keys(explore);
@@ -432,16 +432,24 @@ async function mockTests() {
     requestLog.filter((u) => u.includes("/cover/")).length === failProbes
     && thumbOther.url === "https://example.com/a.jpg");
 
-  // 域名自动切换：webmota 403 验证页 -> kukuc 成功并记住
+  // 域名自动切换：webmota 403 验证页 -> www.twmanga
+  // 成功并记住（2026-12-31 cn 子域超时、www 镜像可达，
+  // www 候选排在选定域名之后、其余 cn 镜像之前）
   resetState();
   mockHandler = (url, headers, method) => {
     if (url.includes("webmota.com")) return { status: 403, body: "blocked" };
     return baseMock(url, headers, method);
   };
   const src2 = loadSource();
+  check("www镜像候选与baseUrl",
+    src2.candidateDomains()[1] === "www.twmanga.com"
+    && src2.baseUrlFor("www.twmanga.com") === "https://www.twmanga.com"
+    && src2.baseUrlFor("webmota.com") === "https://cn.webmota.com",
+    src2.candidateDomains().join(","));
   const ex2 = await src2.explore[0].load(null);
-  check("域名403自动切换", Object.keys(ex2).length >= 4
-    && storedData._last_good_domain === "kukuc.co");
+  check("域名403自动切换www镜像", Object.keys(ex2).length >= 4
+    && storedData._last_good_domain === "www.twmanga.com"
+    && requestLog.some((u) => u.startsWith("https://www.twmanga.com/")));
 
   // 404 业务拒绝不空转域名
   resetState();
@@ -595,10 +603,11 @@ async function realTests() {
   console.log("首章图片:", ep.images.length, ep.images[0]);
   check("真实首章图片", ep.images.length > 0);
   const imgRes = await fetch(ep.images[0], {
-    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/", Range: "bytes=0-0" },
+    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.twmanga.com/" },
   });
-  console.log("首图可达:", imgRes.status, imgRes.headers.get("content-type"));
-  check("真实首图206", imgRes.status === 206 || imgRes.status === 200);
+  const imgBytes = (await imgRes.arrayBuffer()).byteLength;
+  console.log("首图整图:", imgRes.status, imgRes.headers.get("content-type"), imgBytes + "B");
+  check("真实首图整图下载", imgRes.status === 200 && imgBytes > 10240);
   const coverRes = await fetch(info.cover, {
     headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/", Range: "bytes=0-0" },
   });
