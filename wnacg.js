@@ -30,6 +30,10 @@
  * - 游客限制：部分分类（如韩漫）与个别本子游客访问返回
  *   404，站点要求登录；本源不实现登录，遇到时给中文说明，
  *   不静默空白。分类列表按 Mihon 游客可见范围，不含韩漫。
+ * - 已下架本子详情回 200 系统提示页（「您要訪問的漫畫
+ *   不存在」，2026-12-31 样本 415597 实测）：1.0.1 起
+ *   识别为内容不存在直接中文报错，不再空转 6 个镜像
+ *   后报泛化的网络错误。
  * - 单话本子详情不返回章节（宿主显示「全一话」），合集返回
  *   章节列表（多页目录顺序拉全）。阅读页图片按站点 imglist
  *   顺序返回，不重排。
@@ -42,7 +46,7 @@ class Wnacg extends ComicSource {
 
     key = "wnacg"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -201,6 +205,14 @@ class Wnacg extends ComicSource {
         }
         if (!body || /Just a moment|cf-chl|challenge-platform/i.test(body)) {
             throw { message: `镜像 ${host} 返回了拦截页`, fatal: false }
+        }
+        // 已下架：200 系统提示页，换镜像结果一样，直接报错
+        if (/您要(?:訪問|访问)的漫[畫画]不存在/.test(body)) {
+            throw {
+                message: "内容不存在（站点提示漫畫不存在，"
+                    + "可能已下架）",
+                fatal: true,
+            }
         }
         if (validate) {
             const err = validate(body)

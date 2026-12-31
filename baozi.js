@@ -12,6 +12,13 @@
  *   www.baozimh.com 与简体下 baozimhcn.com / bzmgcn.com
  *   跳验证页回 403，不要作默认。完整桌面 UA 必需，简写
  *   UA 会拿到验证页（上游 v1.1.8 实测）。
+ * - 2026-12-31 复测：cn.webmota/kukuc/twmanga/dinnerku
+ *   本机出口全部超时，cn.baozimhcn/bzmgcn 跳
+ *   www.baozimh.com 回 gatekeeper 验证 403；但
+ *   www.twmanga.com / www.baozimhcn.com 同结构 200
+ *   （首页分区/分类 API/搜索/详情/章节同协议，分类
+ *   API language=cn 仍回简体），1.0.2 起作自动切换
+ *   候选排在选定域名之后（cn 通时仍先用 cn）。
  * - 首页分区 .index-recommend-items（热门漫画/推荐国漫/
  *   推荐韩漫/推荐日漫/热血漫画/最新上架/最近更新）；
  *   分类走 GET /api/bzmhq/amp_comic_list?type&region&
@@ -75,7 +82,7 @@ class Baozi extends ComicSource {
 
     key = "baozi"
 
-    version = "1.0.1"
+    version = "1.0.2"
 
     minAppVersion = "1.6.0"
 
@@ -87,11 +94,15 @@ class Baozi extends ComicSource {
     static domains = [
         "webmota.com", "baozimhcn.com", "kukuc.co",
         "twmanga.com", "dinnerku.com", "bzmgcn.com",
+        "www.twmanga.com", "www.baozimhcn.com",
     ]
-    // 自动切换候选顺序：实测可达的排前，验证页线路垫后
+    // 自动切换候选顺序：选定域名先行，www 镜像紧随
+    // （2026-12-31 cn 子域本机出口全超时、www 同结构
+    // 可达），其余 cn 镜像与验证页线路垫后
     static autoDomains = [
-        "webmota.com", "kukuc.co", "twmanga.com",
-        "dinnerku.com", "baozimhcn.com", "bzmgcn.com",
+        "webmota.com", "www.twmanga.com", "www.baozimhcn.com",
+        "kukuc.co", "twmanga.com", "dinnerku.com",
+        "baozimhcn.com", "bzmgcn.com",
     ]
     static cdnHosts = [
         "as.baozimh.com", "s1.bzcdn.net", "s2.bzcdn.net",
@@ -176,6 +187,8 @@ class Baozi extends ComicSource {
     }
 
     baseUrlFor(domain) {
+        // www 镜像本身就是完整主机名，不再拼 cn/tw 前缀
+        if (domain.startsWith("www.")) return `https://${domain}`
         return `https://${this.lang}.${domain}`
     }
 
@@ -1266,7 +1279,9 @@ class Baozi extends ComicSource {
                                 new Cookie({
                                     name: "TSID",
                                     value: token,
-                                    domain: d,
+                                    // www 镜像种到父域，
+                                    // cn/tw 子域也能带上
+                                    domain: d.replace(/^www\./, ""),
                                 }),
                             ])
                         } catch (e) { /* 单域名种不上不影响登录 */ }
@@ -1325,7 +1340,7 @@ class Baozi extends ComicSource {
         },
         logout: () => this.logout(),
         get registerWebsite() {
-            return "https://cn.webmota.com/user/signup"
+            return "https://www.twmanga.com/user/signup"
         },
     }
 
@@ -1361,6 +1376,14 @@ class Baozi extends ComicSource {
                 { value: "kukuc.co", text: "kukuc.co" },
                 { value: "twmanga.com", text: "twmanga.com" },
                 { value: "dinnerku.com", text: "dinnerku.com" },
+                {
+                    value: "www.twmanga.com",
+                    text: "www.twmanga.com（www 镜像）",
+                },
+                {
+                    value: "www.baozimhcn.com",
+                    text: "www.baozimhcn.com（www 镜像）",
+                },
                 {
                     value: "baozimhcn.com",
                     text: "baozimhcn.com（繁体线路，简体自动用默认）",

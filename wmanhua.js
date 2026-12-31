@@ -31,7 +31,11 @@
  *   image1.wmanhua.com 同路径互通（封面/正文
  *   实测），无防盗链实测仍带 Referer/UA。
  * - 游客可读发现/分类/排行/搜索/详情/正文含
- *   最新章（实测）；登录 POST /login（JSON
+ *   最新章（实测）；2026-12-31 复测站点新作榜
+ *   数据为空（桌面榜单与移动面板均空，人气/收藏
+ *   榜正常），排行面板为空时返回空列表不误报
+ *   拦截页，站点恢复后自动有内容。登录
+ *   POST /login（JSON
  *   email/password/rememberMe），表单验证码
  *   初始隐藏、登录失败后服务器回 captchaRequired
  *   才要求算术验证码。详情「猜你喜欢」与首页
@@ -69,7 +73,7 @@ class Wmanhua extends ComicSource {
 
     key = "wmanhua"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -632,8 +636,9 @@ class Wmanhua extends ComicSource {
             ? panel : "hot"
         return this.fetchPage("/hot", (body, host) => {
             const doc = new HtmlDocument(body)
-            const root = doc.querySelector(
-                `[data-panel="${key}"]`) || doc
+            const panel = doc.querySelector(
+                `[data-panel="${key}"]`)
+            const root = panel || doc
             const comics = []
             const seen = new Set()
             for (const el of root.querySelectorAll("a.book")) {
@@ -643,7 +648,16 @@ class Wmanhua extends ComicSource {
                     comics.push(comic)
                 }
             }
-            if (!comics.length) return null
+            if (!comics.length) {
+                // 面板在但为空 = 站点该榜暂无数据
+                // （2026-12-31 新作榜桌面榜单与移动
+                // 面板均空、人气/收藏榜正常）：返回空
+                // 列表，不重试、不误报拦截页/地区限制；
+                // 站点恢复数据后自动有内容。面板不在
+                // 才算内容无法解析、换域名重试。
+                if (panel) return { comics: [], maxPage: 1 }
+                return null
+            }
             return { comics, maxPage: 1 }
         })
     }
