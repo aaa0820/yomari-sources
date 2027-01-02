@@ -25,10 +25,13 @@
  *   + AES-ECB 解密，宿主 Convert 不支持故源内纯 JS 解）
  *   恢复新入口，校验 configv2 通过才用并记住。宿主源设置
  *   下拉真机曾点了没反应，所以默认必须能用、自动恢复可靠。
- * - 图片线路按 configv2 的 img_generator 规则：无 $jp$
- *   前缀走普通图床（内置 media.imgo.buzz），$jp$ 前缀走
- *   新版图床（内置 t2.yuhao.asia）；后台刷新配置更新图床
- *   并缓存，首请求用内置值不等 init。封面/正文图带
+ * - 图片线路按 configv2 的 img_generator 规则：2027-01-01
+ *   实测服务端已换新格式（LINE1_DOMAIN），正文图（普通
+ *   与 $jp$）统一走内置 i.imge.store，封面 /cover/ 路径
+ *   只在 x0.lizimh.net（configv2 pic_domain 的 src）可达，
+ *   旧图床 media.imgo.buzz/t2.yuhao.asia/pic.lizimh.net
+ *   封面与 $jp$ 图已 404/403；后台刷新配置更新图床并缓存，
+ *   首请求用内置值不等 init。封面/正文图带
  *   iPhone UA 与 Referer。宿主不支持 onLoadFailed 换线，
  *   所以阅读探测时就选定可用图床（普通图床挂了自动换
  *   fmimg.lizimh.net/jp 备用线重探）。
@@ -58,7 +61,7 @@ class Lizimh extends ComicSource {
 
     key = "lizimh"
 
-    version = "1.0.2"
+    version = "1.0.3"
 
     minAppVersion = "1.6.0"
 
@@ -81,9 +84,11 @@ class Lizimh extends ComicSource {
 
     // 内置图片线路（configv2 img_generator 当前规则的实测值；
     // 后台刷新配置后以服务端下发为准）
-    static defaultPlainHost = "https://media.imgo.buzz"
-    static defaultJpHost = "https://t2.yuhao.asia"
-    static defaultCfHost = "https://pic.lizimh.net"
+    static defaultPlainHost = "https://i.imge.store"
+    static defaultJpHost = "https://i.imge.store"
+    static defaultCfHost = "https://i.imge.store"
+    // 封面专用图床：/cover/ 路径只在此域名可达
+    static defaultCoverHost = "https://x0.lizimh.net"
     // 普通图备用线：普通图与 $jp$ 图都能取（忽略 Range 回整图）
     static fallbackImgHost = "https://fmimg.lizimh.net/jp"
 
@@ -117,7 +122,11 @@ class Lizimh extends ComicSource {
             const savedApi = this.loadData("_api_base")
             if (Lizimh.isValidApiBase(savedApi)) this._apiBase = savedApi
             const hosts = JSON.parse(this.loadData("_img_hosts") || "null")
-            if (hosts && typeof hosts === "object") this._imgHosts = hosts
+            if (hosts && typeof hosts === "object") {
+                this._imgHosts = hosts
+                // 旧版缓存没有封面图床（旧图床已失效）：强制刷配置
+                if (!hosts.cover) this.deleteData("_cfg_at")
+            }
         } catch (e) { /* 读不到就用内置值 */ }
         // 后台刷新 configv2（图片线路/题材/地区），不阻塞首请求
         this._refreshConfig()
@@ -530,6 +539,8 @@ class Lizimh extends ComicSource {
                 ? saved.jp : Lizimh.defaultJpHost,
             cf: Lizimh.isValidApiBase(saved.cf)
                 ? saved.cf : Lizimh.defaultCfHost,
+            cover: Lizimh.isValidApiBase(saved.cover)
+                ? saved.cover : Lizimh.defaultCoverHost,
         }
     }
 
@@ -554,10 +565,23 @@ class Lizimh extends ComicSource {
                 return m && Lizimh.isValidApiBase(m[1].replace(/\/+$/, ""))
                     ? m[1].replace(/\/+$/, "") : null
             }
+            // 新格式 img_generator 只下发 LINE1_DOMAIN（正文图
+            // 统一线路，$jp$ 前缀直接去掉）；旧变量名作兼容
+            const line1 = pick("LINE1_DOMAIN")
+            // 封面图床藏在 pic_domain 的百度图片代理 src 参数里
+            const coverHost = (() => {
+                const pic = String(general.pic_domain || "")
+                const m = /[?&]src=([^&]+)/.exec(pic)
+                let v = ""
+                try { v = m ? decodeURIComponent(m[1]) : pic } catch (e) { }
+                v = v.replace(/\/+$/, "")
+                return Lizimh.isValidApiBase(v) ? v : null
+            })()
             const hosts = {
-                plain: pick("MEDIA_DOMAIN") || this.imgHosts.plain,
-                jp: pick("R2_PUBLIC") || this.imgHosts.jp,
-                cf: pick("CF_DOMAIN") || this.imgHosts.cf,
+                plain: pick("MEDIA_DOMAIN") || line1 || this.imgHosts.plain,
+                jp: pick("R2_PUBLIC") || line1 || this.imgHosts.jp,
+                cf: pick("CF_DOMAIN") || line1 || this.imgHosts.cf,
+                cover: coverHost || this.imgHosts.cover,
             }
             this._imgHosts = hosts
             try {
@@ -601,9 +625,14 @@ class Lizimh extends ComicSource {
     absImage(value) {
         if (!value) return ""
         const info = Lizimh.imagePathInfo(value)
-        if (info.url) return info.url
-        if (!info.path) return ""
         const hosts = this.imgHosts
+        if (info.url) {
+            // 旧图床的封面链接已 404，改写到封面图床
+            const m = /^https?:\/\/[^/]+(\/cover\/[^?#]+)$/.exec(info.url)
+            return m ? hosts.cover + m[1] : info.url
+        }
+        if (!info.path) return ""
+        if (info.path.startsWith("/cover/")) return hosts.cover + info.path
         let host = hosts.plain
         if (info.jp) {
             host = String(this.loadSetting("imageLine") || "auto") === "1"
@@ -1440,7 +1469,7 @@ class Lizimh extends ComicSource {
             options: [
                 { value: "auto", text: "自动（推荐）" },
                 { value: "0", text: "线路1" },
-                { value: "1", text: "线路2（新版图走 CF）" },
+                { value: "1", text: "线路2" },
                 { value: "2", text: "线路3" },
                 { value: "3", text: "线路4" },
             ],

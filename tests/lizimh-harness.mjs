@@ -137,7 +137,7 @@ async function expectThrow(label, fn, includes) {
 
 const item = (id, name) => ({
   id, name, author: "作者甲", tags: "热血,玄幻", content: "简介",
-  picY: `/picY/${id}.jpg`, picX: "", nums: 10, isend: 1, score: 8.5,
+  picY: `/cover/${id}.webp`, picX: "", nums: 10, isend: 1, score: 8.5,
 });
 const ok = (data) => ({
   body: JSON.stringify({ code: 201, msg: "Success", data }),
@@ -147,12 +147,13 @@ const configData = {
     category_tabs: ["热血", "恋爱"],
     img_generator: {
       code: Buffer.from(
-        'var MEDIA_DOMAIN = "https://plain.example.net";\n'
-        + 'var R2_PUBLIC = "https://jp.example.net";\n'
-        + 'var CF_DOMAIN = "https://cf.example.net";\n',
+        'var LINE1_DOMAIN = "https://plain.example.net";\n'
+        + 'var LINE2_DOMAIN = "http://line2.example.net";\n',
         "utf8").toString("base64"),
       generators: [],
     },
+    pic_domain: "https://gimg1.baidu.com/searchbox_feed/app=2001"
+      + "&src=https%3A%2F%2Fcover.example.net",
   },
   cfg_comic_class: [
     { id: 1, name: "国漫" }, { id: 2, name: "日漫" },
@@ -161,7 +162,7 @@ const configData = {
 };
 const detailData = {
   id: 100, name: "测试漫画", author: "作者甲,作者乙", tags: "热血,玄幻",
-  content: "详情简介", picY: "/picY/100.jpg", picX: "", score: 9.1,
+  content: "详情简介", picY: "/cover/100.webp", picX: "", score: 9.1,
   nums: 3, isend: 1,
   chapters: [
     { id: 9003, name: "第3话", order: 3, cover: "$jp$/3/100/333/3-AbC12.webp", created_at: "2026-12-19 10:00:00" },
@@ -244,10 +245,10 @@ function defaultMock(url, headers) {
     }
     return { status: 401, body: JSON.stringify({ code: 401, msg: "无权限" }) };
   }
-  if (url.includes("media.imgo.buzz/2/100/111/")) {
+  if (url.includes("i.imge.store/2/100/111/")) {
     return imageMock(url, pageSet(1, 30));
   }
-  if (url.includes("media.imgo.buzz/2/100/222/")) {
+  if (url.includes("i.imge.store/2/100/222/")) {
     return imageMock(url, pageSet(5, 20));
   }
   return { status: 404, body: "{}" };
@@ -257,7 +258,7 @@ async function runMock() {
   // 1) 发现/分类/排行/搜索/详情/游客探测
   mockHandler = defaultMock;
   let src = loadSource();
-  check("key/version", src.key === "lizimh" && src.version === "1.0.2");
+  check("key/version", src.key === "lizimh" && src.version === "1.0.3");
   const explore = await src.explore[0].load();
   const titles = Object.keys(explore);
   check("发现分区顺序与无推荐",
@@ -265,8 +266,9 @@ async function runMock() {
     && titles.includes("热播日漫") && !titles.some((t) => t.includes("推荐")),
     titles.join("/"));
   check("热门去重", explore["热门排行"].length === 3);
-  check("封面走普通图床",
-    explore["最近更新"][0].cover.startsWith("https://media.imgo.buzz/picY/"));
+  check("封面走封面图床",
+    explore["最近更新"][0].cover.startsWith("https://x0.lizimh.net/cover/"),
+    explore["最近更新"][0].cover);
   const homeReq = requestLog.find((r) => r.url.includes("/app/api/home/data"));
   check("签名参数", !!homeReq && homeReq.url.includes("lzsign=")
     && homeReq.url.includes("packname=com.jy.zyds")
@@ -302,7 +304,7 @@ async function runMock() {
     && ep2.images[0].endsWith("/5.jpg") && ep2.images[15].endsWith("/20.jpg"));
   await expectThrow("新版章节游客中文报错",
     () => src.comic.loadEp("100", "3"), "邮箱和密码");
-  const thumb = await src.comic.onThumbnailLoad("https://media.imgo.buzz/picY/1.jpg");
+  const thumb = await src.comic.onThumbnailLoad("https://x0.lizimh.net/cover/1.webp");
   check("封面防盗链头", !!thumb.headers.Referer && !!thumb.headers["User-Agent"]);
 
   // 2) 官方清单（填凭证）
@@ -310,8 +312,8 @@ async function runMock() {
   await src.comic.loadInfo("100");
   const ep3 = await src.comic.loadEp("100", "3");
   check("官方清单 $jp$ 走新版图床", ep3.images.length === 3
-    && ep3.images[0].startsWith("https://t2.yuhao.asia/3/100/333/")
-    && ep3.images[2].startsWith("https://media.imgo.buzz/"),
+    && ep3.images[0].startsWith("https://i.imge.store/3/100/333/")
+    && ep3.images[2].startsWith("https://i.imge.store/"),
     ep3.images[0]);
   check("凭证只发 API 入口",
     requestLog.filter((r) => r.headers && r.headers.authorization)
@@ -496,7 +498,7 @@ async function runMock() {
 
   // 6) 图片线路 fallback：普通图床 403，备用线探测成功
   mockHandler = (url, headers) => {
-    if (url.includes("media.imgo.buzz/2/100/111/")) {
+    if (url.includes("i.imge.store/2/100/111/")) {
       return { status: 403, body: "forbidden" };
     }
     if (url.includes("fmimg.lizimh.net/jp/2/100/111/")) {
@@ -515,8 +517,11 @@ async function runMock() {
   src = loadSource({ data: { _cfg_at: "0" } });
   await new Promise((res) => setTimeout(res, 50));
   check("配置刷新图片线路",
-    src.absImage("/picY/1.jpg").startsWith("https://plain.example.net/")
-    && src.absImage("$jp$/3/1/2/3.webp").startsWith("https://jp.example.net/"));
+    src.absImage("/2/1/2/3.jpg").startsWith("https://plain.example.net/")
+    && src.absImage("$jp$/3/1/2/3.webp").startsWith("https://plain.example.net/")
+    && src.absImage("/cover/1.webp").startsWith("https://cover.example.net/")
+    && src.absImage("https://media.imgo.buzz/cover/1.webp")
+      === "https://cover.example.net/cover/1.webp");
   const classPart = src.category.parts.find((p) => p.name === "地区");
   check("配置刷新分类去推荐",
     classPart.categories.join(",") === "国漫,日漫");
